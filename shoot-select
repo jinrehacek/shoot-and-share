@@ -71,7 +71,7 @@ LABEL_BACKGROUND = Gdk.RGBA(red=.08, green=.08, blue=.1, alpha=.85)
 LABEL_TEXT = Gdk.RGBA(red=1, green=1, blue=1, alpha=1)
 BORDER = 2
 HANDLE_SIZE = 9
-HINT = 'Drag to select  ·  Ctrl from center  ·  Enter share  ·  Ctrl+C copy  ·  Esc cancel'
+HINT = 'Drag to select  ·  Ctrl+A whole screen  ·  Ctrl from center  ·  Enter share  ·  Ctrl+C copy  ·  Esc cancel'
 WHITE = Gdk.RGBA(red=1, green=1, blue=1, alpha=1)
 BLACK = Gdk.RGBA(red=0, green=0, blue=0, alpha=1)
 ACTIVE_BUTTON = Gdk.RGBA(red=.50, green=.78, blue=1, alpha=.35)
@@ -159,7 +159,8 @@ def append_arrow(snapshot, shape, width, color):
     if not shape:
         return
     shaft, head = shape
-    snapshot.append_stroke(stroke_path(shaft), round_stroke(width), color)
+    # A flat tail: a round cap made the end look like a blob next to the pointed tip.
+    snapshot.append_stroke(stroke_path(shaft), Gsk.Stroke.new(width), color)
     builder = Gsk.PathBuilder.new()
     builder.move_to(*head[0])
     for x, y in head[1:]:
@@ -197,6 +198,7 @@ class Session:
         for output in outputs[1:]:
             self.bounds = self.bounds.union(output.rect)
         self.selection = initial
+        self.before_screen = None  # What Ctrl+A or the screen button returns to.
         # zone, selection when the drag began, start point, latest offsets.
         self.dragging = None
         self.pointer = None  # Global logical point.
@@ -204,7 +206,7 @@ class Session:
         self.tool, self.draw_tool = 'select', 'box'
         self.color_index, self.picked = 0, (.5, .5, .5)
         self.color_chosen = False  # A swatch or the eyedropper then applies to every tool.
-        self.widths = {'outline': 4, 'brush': 16, 'arrow': 4}
+        self.widths = {'outline': 4, 'brush': 16, 'arrow': 6}
         self.annotations, self.current = [], None
         self.canvases, self.windows = [], []
         self.icons = {}
@@ -258,7 +260,7 @@ class Session:
         """Toolbar items with their global rectangles, or nothing without a selection."""
         if not self.selection:
             return []
-        layout = [('tool', name) for name, _, _ in TOOLS] + [None]
+        layout = [('screen',), None] + [('tool', name) for name, _, _ in TOOLS] + [None]
         layout += [('color', index) for index in range(len(COLORS) + 1)] + [None, ('undo',), None, ('upscale',)]
         layout += [('remove-white',)]
         width = 2 * PADDING + sum(SEPARATOR if item is None else BUTTON + GAP for item in layout) - GAP
@@ -290,6 +292,8 @@ class Session:
             self.redraw()
         elif item[0] == 'undo':
             self.undo()
+        elif item[0] == 'screen':
+            self.toggle_screen()
         elif item[0] == 'upscale':
             self.upscale = UPSCALE_STEPS[self.upscale]
             self.redraw()
@@ -425,6 +429,17 @@ class Session:
         self.selection = selection
         self.redraw()
 
+    def toggle_screen(self):
+        """Select the screen under the pointer; when it already is, go back to the
+        selection before it, or to none, so a full-screen start needs no trip to the edges."""
+        screen = self.pointer_output.rect
+        if self.selection == screen:
+            self.set_selection(self.before_screen)
+            self.before_screen = None
+        else:
+            self.before_screen = self.selection
+            self.set_selection(screen)
+
     def size_label(self):
         width, height, _ = crop_plan(self.selection, self.outputs)
         if self.upscale == 1:
@@ -551,7 +566,7 @@ class Canvas(Gtk.Widget):
         elif control and keyval in (Gdk.KEY_c, Gdk.KEY_C):
             session.finish('copy')
         elif control and keyval in (Gdk.KEY_a, Gdk.KEY_A):
-            session.set_selection(session.pointer_output.rect)
+            session.toggle_screen()
         elif control and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
             session.undo()
         elif keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
@@ -690,6 +705,8 @@ class Canvas(Gtk.Widget):
             else:
                 if item[0] == 'remove-white':
                     name = 'edit-clear-symbolic'
+                elif item[0] == 'screen':
+                    name = 'video-display-symbolic'
                 else:
                     name = 'edit-undo-symbolic' if item[0] == 'undo' else ICONS[item[1]]
                 faded = item[0] == 'undo' and not session.annotations
@@ -708,6 +725,7 @@ class Canvas(Gtk.Widget):
             text = {'tool': lambda: next(tip for tool, _, tip in TOOLS if tool == item[1]),
                     'color': lambda: f'{COLOR_NAMES[item[1]]}  {item[1] + 1}',
                     'undo': lambda: 'Undo  Z',
+                    'screen': lambda: 'Whole screen, again to undo  Ctrl+A',
                     'upscale': lambda: 'Sharper from the PDF open in Okular: 1×, 2×, 4×  X',
                     'remove-white': lambda: 'Remove pure white background  T  ·  '
                                            + ('On' if session.remove_white else 'Off')}[item[0]]()

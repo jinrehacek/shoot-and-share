@@ -56,7 +56,7 @@ that preload.
 | Ctrl while dragging | Resize around the center (new selections and boxes too) |
 | Drag inside | Move |
 | Arrows / Shift+arrows | Move / resize by 1 px; hold Ctrl for 10 px |
-| Ctrl+A | Select the monitor under the pointer |
+| Ctrl+A, screen button | Select the monitor under the pointer; again to go back to the previous selection, or none |
 | Right-click | Clear the selection |
 | Enter, Space, double-click inside | Save, copy to clipboard, print `share` |
 | Ctrl+C | Copy to clipboard only, print `copy` |

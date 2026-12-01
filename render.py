@@ -91,7 +91,7 @@ def render(selection, outputs, pixbufs, annotations=(), base=None, remove_white=
             context.scale(scale_x, scale_y)
             context.translate(-selection.x, -selection.y)
             context.set_line_width(annotation.width)
-            context.set_line_cap(cairo.LINE_CAP_ROUND)
+            context.set_line_cap(cairo.LINE_CAP_BUTT if shape else cairo.LINE_CAP_ROUND)
             context.set_line_join(cairo.LINE_JOIN_ROUND)
             (x, y), *rest = shape[0] if shape else annotation.points
             context.move_to(x, y)
