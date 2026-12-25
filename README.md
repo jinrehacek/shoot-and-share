@@ -1,6 +1,6 @@
 # shoot-and-share
 
-Region screenshots for Niri, in two parts:
+Region screenshots for Wayland compositors, in two parts:
 
 - `shoot-select` freezes every monitor at once. You drag a rectangle anywhere,
   even across monitors, adjust it with handles, draw arrows or boxes on it, and
@@ -8,9 +8,24 @@ Region screenshots for Niri, in two parts:
 - `share/` is optional. It sends that PNG over SSH to a server of yours, which
   keeps a small web gallery you can open on a tablet or phone.
 
-It is built and used on Niri. It should run on any compositor with
-wlr-layer-shell and wlr-screencopy, such as Sway or Hyprland, but I haven't
-tried those.
+## Where it works
+
+The overlay needs wlr-layer-shell. `grim` needs wlr-screencopy or
+ext-image-copy-capture. The untested rows come from the support tables on
+[wayland.app](https://wayland.app/protocols/wlr-layer-shell-unstable-v1).
+
+| Compositor | Status |
+|------------|--------|
+| Niri | Works, used daily |
+| Sway | Works; tested on 1.11 with one virtual monitor |
+| Hyprland, river, Wayfire, labwc | Should work, untested |
+| COSMIC | Should work with a `grim` that supports ext-image-copy-capture, such as 1.5; untested |
+| KDE Plasma | Does not work: `grim` cannot capture its screen |
+| GNOME | Does not work: no layer shell and no capture protocol for `grim` |
+| X11, Windows, macOS | Does not work |
+
+Two extras depend on Niri: `tablet-share --window`, and limiting the
+[Okular search](#sharper-from-pdfs) to visible windows.
 
 ## Install
 
@@ -53,7 +68,7 @@ that preload.
 |-------|--------|
 | Drag outside the selection | Start a new selection |
 | Drag an edge or corner | Resize; dragging past the opposite edge flips it |
-| Ctrl while dragging | Resize around the center (new selections and boxes too); press or release it any time, the rectangle continues from its current shape |
+| Ctrl while dragging | Resize around the center (new selections and boxes too). Pressing or releasing it mid-drag never makes the rectangle jump |
 | Drag inside | Move |
 | Arrows / Shift+arrows | Move / resize by 1 px; hold Ctrl for 10 px |
 | Ctrl+A, screen button | Select the monitor under the pointer; again to go back to the previous selection. When a run starts full screen, the button clears it and Ctrl+A keeps it |
@@ -258,7 +273,7 @@ Other commands:
 ```bash
 tablet-share --retry                        # send pending uploads now
 tablet-share --file /path/to/image.png      # share an existing PNG
-tablet-share --window                       # Niri's window capture instead of a region
+tablet-share --window                       # Niri only: its window capture instead of a region
 ```
 
 `--window` waits up to five minutes after you cancel, because Niri sends no
