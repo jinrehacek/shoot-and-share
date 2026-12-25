@@ -53,10 +53,10 @@ that preload.
 |-------|--------|
 | Drag outside the selection | Start a new selection |
 | Drag an edge or corner | Resize; dragging past the opposite edge flips it |
-| Ctrl while dragging | Resize around the center (new selections and boxes too) |
+| Ctrl while dragging | Resize around the center (new selections and boxes too); press or release it any time, the rectangle continues from its current shape |
 | Drag inside | Move |
 | Arrows / Shift+arrows | Move / resize by 1 px; hold Ctrl for 10 px |
-| Ctrl+A, screen button | Select the monitor under the pointer; again to go back to the previous selection, or none |
+| Ctrl+A, screen button | Select the monitor under the pointer; again to go back to the previous selection. When a run starts full screen, the button clears it and Ctrl+A keeps it |
 | Right-click | Clear the selection |
 | Enter, Space, double-click inside | Save, copy to clipboard, print `share` |
 | Ctrl+C | Copy to clipboard only, print `copy` |

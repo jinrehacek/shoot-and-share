@@ -1,6 +1,6 @@
 import unittest
 
-from selection import (Arrow, Outline, Output, Rect, centered_span, cover_pixels, crop_plan, drag, hit_test, nudge,
+from selection import (Arrow, Outline, Output, Rect, Resize, centered_span, cover_pixels, crop_plan, drag, hit_test, nudge,
                        place_toolbar, restore, snap_angle, span_within)
 
 # The laptop layout: a 1x laptop panel and a 1.25x monitor to its right.
@@ -47,6 +47,31 @@ class Drag(unittest.TestCase):
         self.assertEqual(drag('e', self.start, 50, 0, BOUNDS, centered=True), Rect(50, 100, 300, 100))
         self.assertEqual(drag('se', self.start, -50, 20, BOUNDS, centered=True), Rect(150, 80, 100, 140))
         self.assertEqual(drag('w', self.start, 150, 0, BOUNDS, centered=True), Rect(150, 100, 100, 100))
+
+    def test_pressing_ctrl_mid_resize_does_not_jump(self):
+        resize = Resize('e', self.start, BOUNDS)
+        self.assertEqual(resize.to(100, 0, False), Rect(100, 100, 300, 100))
+        self.assertEqual(resize.to(100, 0, True), Rect(100, 100, 300, 100))
+        self.assertEqual(resize.to(110, 0, True), Rect(90, 100, 320, 100))
+        self.assertEqual(resize.to(110, 0, False), Rect(90, 100, 320, 100))
+        self.assertEqual(resize.to(120, 0, False), Rect(90, 100, 330, 100))
+
+    def test_pressing_ctrl_while_drawing_a_new_rectangle_does_not_jump(self):
+        for dx, dy in ((200, 100), (-200, -100), (200, -100)):
+            with self.subTest(direction=(dx, dy)):
+                resize = Resize('se', Rect(1000, 600, 0, 0), BOUNDS)
+                area = resize.to(dx, dy, False)
+                self.assertEqual(resize.to(dx, dy, True), area)
+                self.assertEqual(resize.to(dx, dy, False), area)
+
+    def test_ctrl_held_from_the_start_draws_around_the_first_point(self):
+        self.assertEqual(Resize('se', Rect(1000, 600, 0, 0), BOUNDS).to(50, 20, True), Rect(950, 580, 100, 40))
+
+    def test_releasing_ctrl_at_the_desktop_edge_does_not_jump(self):
+        resize = Resize('e', self.start, BOUNDS)
+        area = resize.to(300, 0, True)
+        self.assertEqual(area, Rect(0, 100, 400, 100))
+        self.assertEqual(resize.to(300, 0, False).x, area.x)
 
     def test_centered_span_shrinks_evenly_at_the_desktop_edge(self):
         self.assertEqual(centered_span(30, 600, 100, 50, BOUNDS), Rect(0, 550, 60, 100))

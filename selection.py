@@ -82,37 +82,53 @@ def hit_test(rect, x, y, grab=HANDLE_GRAB):
 
 
 def drag(zone, start, dx, dy, bounds, centered=False):
-    """Move or resize the selection that existed when the drag began.
-
-    With centered, the opposite edge mirrors the dragged one, so the
-    rectangle grows or shrinks around its center.
-    """
+    """Move or resize the selection that existed when the drag began."""
     if zone == 'move':
         return Rect(clamp(round(start.x + dx), bounds.x, bounds.right - start.w),
                     clamp(round(start.y + dy), bounds.y, bounds.bottom - start.h),
                     start.w, start.h)
-    if centered:
-        center_x, center_y = start.x + start.w / 2, start.y + start.h / 2
-        half_w, half_h = start.w / 2, start.h / 2
-        if 'w' in zone:
-            half_w = abs(start.x + dx - center_x)
-        if 'e' in zone:
-            half_w = abs(start.right + dx - center_x)
-        if 'n' in zone:
-            half_h = abs(start.y + dy - center_y)
-        if 's' in zone:
-            half_h = abs(start.bottom + dy - center_y)
-        return centered_span(center_x, center_y, half_w, half_h, bounds)
-    x0, y0, x1, y1 = start.x, start.y, start.right, start.bottom
-    if 'w' in zone:
-        x0 += dx
-    if 'e' in zone:
-        x1 += dx
-    if 'n' in zone:
-        y0 += dy
-    if 's' in zone:
-        y1 += dy
-    return span_within(x0, y0, x1, y1, bounds)
+    return Resize(zone, start, bounds).to(dx, dy, centered)
+
+
+class Resize:
+    """One resize drag. The dragged corner follows the pointer; the pivot is the
+    opposite corner or, when centered, the center.
+
+    Switching centered mid-drag moves the pivot instead of recomputing the
+    whole drag, so the rectangle never jumps. A new rectangle is a resize of
+    an empty one by its 'se' corner.
+    """
+
+    def __init__(self, zone, start, bounds):
+        self.zone, self.bounds = zone, bounds
+        self.grabbed = (start.x if 'w' in zone else start.right, start.y if 'n' in zone else start.bottom)
+        self.pivot = (start.right if 'w' in zone else start.x, start.bottom if 'n' in zone else start.y)
+        self.centered = False
+        self.offset = (0, 0)
+
+    def corner(self):
+        """The dragged corner; an edge drag moves only one of its coordinates."""
+        (x, y), (dx, dy) = self.grabbed, self.offset
+        return (x + dx if 'w' in self.zone or 'e' in self.zone else x,
+                y + dy if 'n' in self.zone or 's' in self.zone else y)
+
+    def to(self, dx, dy, centered):
+        """The rectangle with the pointer dx, dy away from where the drag began."""
+        bounds, (pivot_x, pivot_y) = self.bounds, self.pivot
+        if centered != self.centered:
+            x, y = self.corner()  # Before this movement: the corner on screen now.
+            x, y = clamp(x, bounds.x, bounds.right), clamp(y, bounds.y, bounds.bottom)
+            if centered:
+                pivot_x, pivot_y = (pivot_x + x) / 2, (pivot_y + y) / 2
+            else:
+                pivot_x = clamp(2 * pivot_x - x, bounds.x, bounds.right)
+                pivot_y = clamp(2 * pivot_y - y, bounds.y, bounds.bottom)
+            self.pivot, self.centered = (pivot_x, pivot_y), centered
+        self.offset = (dx, dy)
+        x, y = self.corner()
+        if centered:
+            return centered_span(pivot_x, pivot_y, abs(x - pivot_x), abs(y - pivot_y), bounds)
+        return span_within(pivot_x, pivot_y, x, y, bounds)
 
 
 def span_within(x0, y0, x1, y1, bounds):

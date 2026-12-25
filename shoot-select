@@ -34,8 +34,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from selection import (MIN_NEW_SIZE, Arrow, Box, Outline, Output, Rect, Stroke, arrow_shape, centered_span, clamp,
-                       crop_plan, drag, restore, hit_test, nudge, place_toolbar, snap_angle, span_within)
+from selection import (MIN_NEW_SIZE, Arrow, Box, Outline, Output, Rect, Resize, Stroke, arrow_shape, clamp,
+                       crop_plan, drag, restore, hit_test, nudge, place_toolbar, snap_angle)
 
 LAYER_SHELL = 'libgtk4-layer-shell.so.0'
 CANCELLED = 1
@@ -198,8 +198,10 @@ class Session:
         for output in outputs[1:]:
             self.bounds = self.bounds.union(output.rect)
         self.selection = initial
-        self.before_screen = None  # What Ctrl+A or the screen button returns to.
-        # zone, selection when the drag began, start point, latest offsets.
+        # What Ctrl+A or the screen button returns to, as (selection,), or None before either was used.
+        self.before_screen = None
+        self.held_key = None  # Keycode of the last key pressed, until it is released.
+        # zone, selection when the drag began, start point, latest offsets, resize.
         self.dragging = None
         self.pointer = None  # Global logical point.
         self.pointer_output = outputs[0]
@@ -293,7 +295,7 @@ class Session:
         elif item[0] == 'undo':
             self.undo()
         elif item[0] == 'screen':
-            self.toggle_screen()
+            self.toggle_screen(clear=True)
         elif item[0] == 'upscale':
             self.upscale = UPSCALE_STEPS[self.upscale]
             self.redraw()
@@ -313,7 +315,13 @@ class Session:
             zone = self.tool
         else:
             zone = hit_test(self.selection, x, y) or 'new'
-        self.dragging = dict(zone=zone, start=self.selection, x=x, y=y, dx=0, dy=0)
+        if zone in ('new', 'box', 'outline'):
+            resize = Resize('se', Rect(x, y, 0, 0), self.bounds)
+        elif zone in ('ignore', 'brush', 'arrow', 'move'):
+            resize = None
+        else:
+            resize = Resize(zone, self.selection, self.bounds)
+        self.dragging = dict(zone=zone, start=self.selection, x=x, y=y, dx=0, dy=0, resize=resize)
         if zone == 'brush':
             self.current = Stroke([(x, y)], self.widths['brush'], self.color)
             self.redraw()
@@ -324,23 +332,22 @@ class Session:
         drag_state = self.dragging
         drag_state.update(dx=dx, dy=dy)
         zone, x, y = drag_state['zone'], drag_state['x'], drag_state['y']
-        if zone in ('new', 'box', 'outline'):
-            area = (centered_span(x, y, abs(dx), abs(dy), self.bounds) if centered
-                    else span_within(x, y, x + dx, y + dy, self.bounds))
-            if zone == 'new':
-                self.selection = area
-            elif zone == 'box':
+        if drag_state['resize']:
+            area = drag_state['resize'].to(dx, dy, centered)
+            if zone == 'box':
                 self.current = Box(area, self.color)
-            else:
+            elif zone == 'outline':
                 self.current = Outline(area, self.widths['outline'], self.color)
+            else:
+                self.selection = area
         elif zone == 'arrow':
             if snap:
                 dx, dy = snap_angle(dx, dy)
             self.current = Arrow((x, y), (x + dx, y + dy), self.widths['arrow'], self.color)
         elif zone == 'brush':
             self.current.points.append((x + dx, y + dy))
-        elif zone != 'ignore':
-            self.selection = drag(zone, drag_state['start'], dx, dy, self.bounds, centered)
+        elif zone == 'move':
+            self.selection = drag(zone, drag_state['start'], dx, dy, self.bounds)
         self.redraw()
 
     def end_drag(self):
@@ -429,16 +436,17 @@ class Session:
         self.selection = selection
         self.redraw()
 
-    def toggle_screen(self):
+    def toggle_screen(self, clear):
         """Select the screen under the pointer; when it already is, go back to the
-        selection before it, or to none, so a full-screen start needs no trip to the edges."""
+        selection before it. A run can also start full screen, with nothing to go
+        back to: clear then drops the selection, otherwise it stays."""
         screen = self.pointer_output.rect
-        if self.selection == screen:
-            self.set_selection(self.before_screen)
-            self.before_screen = None
-        else:
-            self.before_screen = self.selection
+        if self.selection != screen:
+            self.before_screen = (self.selection,)
             self.set_selection(screen)
+        elif self.before_screen or clear:
+            self.set_selection(self.before_screen[0] if self.before_screen else None)
+            self.before_screen = None
 
     def size_label(self):
         width, height, _ = crop_plan(self.selection, self.outputs)
@@ -555,8 +563,10 @@ class Canvas(Gtk.Widget):
         session.resize_stroke(1.15 if dy < 0 else 1 / 1.15)
         return True
 
-    def on_key(self, _controller, keyval, _keycode, state):
+    def on_key(self, _controller, keyval, keycode, state):
         session = self.session
+        # Holding a key repeats it, which would flip a toggle back and forth.
+        repeated, session.held_key = keycode == session.held_key, keycode
         control = bool(state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
         if keyval == Gdk.KEY_Escape:
@@ -566,23 +576,26 @@ class Canvas(Gtk.Widget):
         elif control and keyval in (Gdk.KEY_c, Gdk.KEY_C):
             session.finish('copy')
         elif control and keyval in (Gdk.KEY_a, Gdk.KEY_A):
-            session.toggle_screen()
+            if not repeated and not session.dragging:  # The next mouse movement would undo it.
+                session.toggle_screen(clear=False)
         elif control and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
             session.undo()
         elif keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
             self.on_control(True)
         elif keyval in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R):
             return self.on_shift(True)
-        elif keyval in ARROWS and session.selection:
+        elif keyval in ARROWS and session.selection and not session.dragging:
             dx, dy = ARROWS[keyval]
             step = 10 if control else 1
             session.set_selection(nudge(session.selection, dx * step, dy * step, shift, session.bounds))
         elif control:
             return False
         elif keyval in (Gdk.KEY_x, Gdk.KEY_X):
-            session.activate(('upscale',))
+            if not repeated:
+                session.activate(('upscale',))
         elif keyval in (Gdk.KEY_t, Gdk.KEY_T):
-            session.activate(('remove-white',))
+            if not repeated:
+                session.activate(('remove-white',))
         elif keyval in (Gdk.KEY_z, Gdk.KEY_Z):
             session.undo()
         elif Gdk.keyval_to_lower(keyval) in TOOL_KEYS:
@@ -595,7 +608,9 @@ class Canvas(Gtk.Widget):
             return False
         return True
 
-    def on_key_released(self, _controller, keyval, _keycode, _state):
+    def on_key_released(self, _controller, keyval, keycode, _state):
+        if keycode == self.session.held_key:
+            self.session.held_key = None
         if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
             self.on_control(False)
         elif keyval in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R):
@@ -604,7 +619,7 @@ class Canvas(Gtk.Widget):
     def on_control(self, held):
         """Pressing or releasing Ctrl mid-drag switches centered resizing at once."""
         drag_state = self.session.dragging
-        if drag_state and drag_state['zone'] not in ('ignore', 'brush', 'arrow', 'move'):
+        if drag_state and drag_state['resize']:
             self.session.update_drag(drag_state['dx'], drag_state['dy'], held)
 
     def on_shift(self, held):
