@@ -187,38 +187,5 @@ class Pixelating(Input):
         self.assertIsInstance(self.session.annotations[0], Box)
 
 
-class PickingAWindow(Input):
-    front, back = Rect(100, 100, 300, 200), Rect(0, 26, 960, 1174)
-
-    def test_c_and_a_click_select_the_window_on_top(self):
-        self.start(REGION)
-        self.session.window_rects = [self.front, self.back]
-        self.press(Gdk.KEY_c)
-        self.assertEqual(self.session.selection, REGION)
-        self.drag(150, 150, 1, 1)
-        self.assertEqual((self.session.selection, self.session.tool), (self.front, 'select'))
-
-    def test_works_without_a_selection(self):
-        self.start(None)
-        self.session.window_rects = [self.front, self.back]
-        self.press(Gdk.KEY_c)
-        self.session.pointer = (700, 700)
-        self.assertEqual(self.session.shown_selection(), self.back)
-        self.drag(700, 700, 0, 0)
-        self.assertEqual(self.session.selection, self.back)
-
-    def test_a_click_beside_every_window_changes_nothing(self):
-        self.start(REGION)
-        self.session.window_rects = [self.front]
-        self.press(Gdk.KEY_c)
-        self.drag(1500, 900, 50, 50)
-        self.assertEqual((self.session.selection, self.session.tool), (REGION, 'window'))
-
-    def test_ctrl_c_still_copies(self):
-        self.start(REGION)
-        self.press(Gdk.KEY_c, control=True)
-        self.assertEqual((self.session.action, self.session.tool), ('copy', 'select'))
-
-
 if __name__ == '__main__':
     unittest.main()

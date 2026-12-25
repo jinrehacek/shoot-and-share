@@ -16,8 +16,6 @@ start red, the rest black), Q and W (or [ ] or the scroll wheel) make the
 outline, brush, arrow, or pixels smaller and bigger, Z or Ctrl+Z undoes, and
 Shift+Z, Ctrl+Shift+Z, or Ctrl+Y redoes.
 
-On Niri, press C and click a window to select exactly that window.
-
 The 2× button (X) renders the selection again from the PDF open in Okular,
 at two or four times the screen resolution.
 T toggles removal of pure white pixels in the saved and copied PNG.
@@ -33,13 +31,13 @@ import argparse
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
 from ctypes import CDLL
 from pathlib import Path
 
-import niri
 from selection import (MIN_NEW_SIZE, Arrow, Box, Outline, Output, Pixelate, Rect, Resize, Stroke, arrow_shape, clamp,
                        cover_pixels, crop_plan, drag, restore, hit_test, nudge, place_toolbar, snap_angle)
 
@@ -74,15 +72,28 @@ class Grab:
         return (width, height, data) if len(data) == width * height * 3 else None
 
 
+def niri_outputs():
+    """Names of the outputs in use, or none outside Niri."""
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(.5)
+            connection.connect(os.environ['NIRI_SOCKET'])
+            connection.sendall(b'"Outputs"\n')
+            with connection.makefile('rb') as reply:
+                outputs = json.loads(reply.readline())['Ok']['Outputs']
+        return [name for name, output in outputs.items() if output['logical']]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 # Loading GTK takes longer than taking the screenshots, so on Niri, which tells
 # the output names without GTK, they are taken meanwhile.
-EARLY_GRABS, WINDOW_LAYOUT = {}, None
+EARLY_GRABS = {}
 if __name__ == '__main__' and not {'-h', '--help'} & set(sys.argv[1:]):
     try:
-        EARLY_GRABS = {name: Grab(name) for name in niri.output_names()}
+        EARLY_GRABS = {name: Grab(name) for name in niri_outputs()}
     except OSError:
         pass  # capture() reports a missing grim.
-    WINDOW_LAYOUT = niri.window_layout()
 
 # gtk4-layer-shell must load before libwayland-client, which GTK brings in.
 CDLL('libgtk4-layer-shell.so.0')
@@ -108,7 +119,6 @@ LABEL_BACKGROUND = Gdk.RGBA(red=.08, green=.08, blue=.1, alpha=.85)
 LABEL_TEXT = Gdk.RGBA(red=1, green=1, blue=1, alpha=1)
 BORDER = 2
 HANDLE_SIZE = 9
-LOOKING, NO_WINDOW, NEEDS_NIRI = 'Looking for windows…', 'No window found here', 'Picking a window needs Niri'
 HINT = 'Drag to select  ·  Ctrl+A whole screen  ·  Ctrl from center  ·  Enter share  ·  Ctrl+C copy  ·  Esc cancel'
 WHITE = Gdk.RGBA(red=1, green=1, blue=1, alpha=1)
 BLACK = Gdk.RGBA(red=0, green=0, blue=0, alpha=1)
@@ -117,10 +127,9 @@ HOVER_BUTTON = Gdk.RGBA(red=1, green=1, blue=1, alpha=.12)
 SWATCH_RING = Gdk.RGBA(red=.6, green=.6, blue=.65, alpha=1)
 
 # Toolbar: (tool, icon, tooltip). Colors follow, then undo. Adwaita has no
-# arrow, hollow rectangle, window, or pixel icon, so those draw their own.
+# arrow, hollow rectangle, or pixel icon, so those draw their own.
 # The order follows the keys: V, then A S D F along the home row, then E above.
 TOOLS = (('select', 'view-fullscreen-symbolic', 'Adjust selection  V'),
-         ('window', None, 'Click a window to select it  C'),
          ('arrow', None, 'Arrow  A  ·  Drag tail to tip  ·  Shift snaps  ·  Q W or scroll to size'),
          ('outline', None, 'Outline  S  ·  Ctrl from center  ·  Q W or scroll to size'),
          ('brush', 'document-edit-symbolic', 'Draw  D  ·  Q W or scroll to size'),
@@ -130,7 +139,7 @@ TOOLS = (('select', 'view-fullscreen-symbolic', 'Adjust selection  V'),
 ICONS = {tool: icon for tool, icon, _ in TOOLS}
 # The right hand stays on the mouse, so every key is under the left one.
 TOOL_KEYS = {Gdk.KEY_v: 'select', Gdk.KEY_a: 'arrow', Gdk.KEY_s: 'outline', Gdk.KEY_d: 'brush', Gdk.KEY_f: 'box',
-             Gdk.KEY_g: 'pixelate', Gdk.KEY_e: 'pick', Gdk.KEY_c: 'window'}
+             Gdk.KEY_g: 'pixelate', Gdk.KEY_e: 'pick'}
 DRAW_TOOLS = ('box', 'outline', 'brush', 'arrow', 'pixelate')
 # Q, W, and the scroll wheel change their line width, or the size of the pixels.
 SIZED_TOOLS = ('outline', 'brush', 'arrow', 'pixelate')
@@ -272,8 +281,6 @@ class Session:
         self.annotations, self.current = [], None
         self.pixelate_brush = True  # Pixelate paints; otherwise it drags a rectangle.
         self.undone = []  # Annotations redo brings back, the next one last.
-        self.window_rects = []  # Visible windows, frontmost first.
-        self.window_problem = LOOKING  # Why there is none, until preload() is done.
         self.block_textures = {}  # Drawn pixelation, by annotation and output.
         self.canvases, self.windows = [], []
         self.icons = {}
@@ -333,17 +340,6 @@ class Session:
     def annotate(self, annotation):
         self.annotations.append(annotation)
         self.undone.clear()
-
-    def window_at(self, x, y):
-        return next((window for window in self.window_rects if window.contains(x, y)), None)
-
-    def shown_selection(self):
-        """The selection, or the window a click would select."""
-        if self.tool != 'window' or self.dragging:
-            return self.selection
-        if self.pointer and not self.toolbar_item_at(*self.pointer):
-            return self.window_at(*self.pointer) or self.selection
-        return self.selection
 
     def toolbar(self):
         """Toolbar items with their global rectangles, or nothing without a selection."""
@@ -408,12 +404,6 @@ class Session:
             zone = 'ignore'
         elif self.tool == 'pick':
             self.pick(x, y)
-            zone = 'ignore'
-        elif self.tool == 'window':
-            window = self.window_at(x, y)
-            if window:
-                self.selection = window
-                self.set_tool('select')
             zone = 'ignore'
         elif self.drawing():
             zone = 'smudge' if self.tool == 'pixelate' and self.pixelate_brush else self.tool
@@ -567,9 +557,9 @@ class Session:
                 return selection
         return None
 
-    def size_label(self, selection):
-        width, height, _ = crop_plan(selection, self.outputs)
-        if self.upscale == 1 or selection != self.selection:
+    def size_label(self):
+        width, height, _ = crop_plan(self.selection, self.outputs)
+        if self.upscale == 1:
             return f'{width} × {height}'
         source = self.source()
         if source == 'searching':
@@ -644,15 +634,13 @@ class Canvas(Gtk.Widget):
             cursor = 'none'  # The size outline replaces the pointer.
         elif session.drawing() or session.tool == 'pick':
             cursor = 'crosshair'
-        elif session.tool == 'window':
-            cursor = 'pointer' if session.window_at(*point) else 'default'
         elif session.dragging:
             return
         else:
             cursor = CURSORS[session.zone_at(*point)]
         self.set_cursor_from_name(cursor)
-        if session.selection or session.tool == 'window':
-            session.redraw()  # Toolbar hover, highlighted window, size outline, and color preview follow the pointer.
+        if session.selection:
+            session.redraw()  # Toolbar hover, size outline, and color preview follow the pointer.
 
     def on_drag_begin(self, _gesture, x, y):
         self.session.begin_drag(*self.global_point(x, y))
@@ -765,7 +753,7 @@ class Canvas(Gtk.Widget):
             if annotation is session.current and session.tool == 'pixelate':
                 self.draw_blackout_edge(snapshot, annotation)
             self.draw_annotation(snapshot, annotation)
-        selection = session.shown_selection()
+        selection = session.selection
         visible = selection and selection.intersect(area)
         if not visible:
             snapshot.append_color(DIM, rect(area.x, area.y, area.w, area.h))
@@ -778,24 +766,18 @@ class Canvas(Gtk.Widget):
                     snapshot.append_color(DIM, rect(part.x, part.y, part.w, part.h))
         if selection:
             self.draw_frame(snapshot, selection, handles=session.tool == 'select')
-            label = session.size_label(selection)
+            label = session.size_label()
             if session.remove_white:
                 label += '  ·  white becomes transparent on export'
             self.draw_label(snapshot, label, selection.x, selection.y - 8, above=True)
-            if session.selection and not session.adjusting():
+            if not session.adjusting():
                 self.draw_toolbar(snapshot)
             self.draw_tool_preview(snapshot)
-        elif session.tool == 'window':
-            pass
         elif not session.dragging:
             layout = self.create_pango_layout(HINT)
             width, height = layout.get_pixel_size()
             self.draw_label(snapshot, HINT, area.x + (area.w - width) / 2,
                             area.y + (area.h - height) / 2, above=False)
-        if session.tool == 'window' and session.pointer and area.contains(*session.pointer):
-            x, y = session.pointer
-            if not session.window_at(x, y) and not session.toolbar_item_at(x, y):
-                self.draw_label(snapshot, session.window_problem, x + 16, y + 16, above=False)
 
     def draw_blackout_edge(self, snapshot, shape):
         """A light rim, so the black shows on a dark screen too."""
@@ -890,9 +872,6 @@ class Canvas(Gtk.Widget):
                              2, WHITE)
             elif item == ('tool', 'outline'):
                 append_outline(snapshot, Outline(Rect(area.x + 10, area.y + 11, 12, 10), 2, None), WHITE)
-            elif item == ('tool', 'window'):
-                append_outline(snapshot, Outline(Rect(area.x + 9, area.y + 10, 14, 12), 1.5, None), WHITE)
-                snapshot.append_color(WHITE, rect(area.x + 9, area.y + 10, 14, 3.5))
             elif item == ('tool', 'pixelate'):
                 for index in range(9):
                     shade = Gdk.RGBA(red=1, green=1, blue=1, alpha=(1, .35, .7, .5, .9, .3, .75, .45, 1)[index])
@@ -1066,22 +1045,9 @@ def copy_to_clipboard(data):
                    stderr=subprocess.DEVNULL, timeout=5, check=False)
 
 
-def preload(session, layout):
-    """What the first frame can do without: the NumPy import, and finding the windows."""
-    import render
-    windows = []
-    if layout:
-        images = {name: render.pixel_array(pixbuf)[..., :3] for name, pixbuf in session.pixbufs.items()}
-        try:
-            windows = niri.find_windows(layout, session.outputs, images)
-        except (KeyError, TypeError, ValueError) as error:  # Another Niri version may report other fields.
-            print(f'shoot-select: cannot find the windows: {error!r}', file=sys.stderr)
-
-    def ready():
-        session.window_rects = windows
-        session.window_problem = NO_WINDOW if layout else NEEDS_NIRI
-        session.redraw()
-    GLib.idle_add(ready)
+def preload():
+    """Import NumPy and cairo while the overlay already shows, so using them later does not lag."""
+    import render  # noqa: F401
 
 
 def main():
@@ -1111,8 +1077,7 @@ def main():
                       restore(load_selection(LAST_REGION), outputs))
     for monitor, output, pixbuf in zip(monitors, outputs, pixbufs):
         open_window(session, monitor, output, texture_for(pixbuf))
-    layout = WINDOW_LAYOUT if EARLY_GRABS else None  # Both describe the same moment.
-    background = threading.Thread(target=preload, args=(session, layout), daemon=True)
+    background = threading.Thread(target=preload, daemon=True)
     # After the overlay is up, so it does not compete with it.
     GLib.timeout_add(PRELOAD_DELAY, lambda: background.start() or GLib.SOURCE_REMOVE)
     session.loop.run()

@@ -24,8 +24,8 @@ ext-image-copy-capture. The untested rows come from the support tables on
 | GNOME | Does not work: no layer shell and no capture protocol for `grim` |
 | X11, Windows, macOS | Does not work |
 
-Three extras depend on Niri: picking a window with C, `tablet-share --window`,
-and limiting the [Okular search](#sharper-from-pdfs) to visible windows.
+Two extras depend on Niri: `tablet-share --window`, and limiting the
+[Okular search](#sharper-from-pdfs) to visible windows.
 
 ## Install
 
@@ -71,7 +71,6 @@ requires under Python.
 | Drag inside | Move; in a full-screen selection, start a new one |
 | Arrows / Shift+arrows | Move / resize by 1 px; hold Ctrl for 10 px |
 | Ctrl+A, screen button | Select the monitor under the pointer; again to go back to the previous selection, or none. When a run starts full screen, that is the last smaller region you captured |
-| C, then click | Select the window under the pointer (Niri only). Tiled windows need visible borders to be found |
 | Right-click | Clear the selection |
 | Enter, Space, double-click inside | Save, copy to clipboard, print `share` |
 | Ctrl+C | Copy to clipboard only, print `copy` |
@@ -307,7 +306,7 @@ ssh myserver 'systemctl --user list-timers tablet-share-maintenance.timer'
 ## Development
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_selection test_shoot_select test_render test_niri test_upscale
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_selection test_shoot_select test_render test_upscale
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s share -p 'test_*.py' -v
 ```
 
