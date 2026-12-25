@@ -4,10 +4,10 @@ import cairo
 import gi
 
 gi.require_version('GdkPixbuf', '2.0')
-from gi.repository import GdkPixbuf  # noqa: E402
+from gi.repository import GdkPixbuf, GLib  # noqa: E402
 
 from render import render  # noqa: E402
-from selection import Arrow, Box, Outline, Output, Rect, Stroke  # noqa: E402
+from selection import Arrow, Box, Outline, Output, Pixelate, Rect, Stroke  # noqa: E402
 
 GRAY = (128, 128, 128)
 
@@ -107,6 +107,55 @@ class Render(unittest.TestCase):
         # Scale 2: the left border spans logical 18..20, pixels 36..40.
         self.assertEqual([pixel(x, 50) for x in (35, 36, 39, 40)],
                          [(0, 0, 0), (255, 255, 255), (255, 255, 255), (0, 0, 0)])
+
+    @staticmethod
+    def stripes():
+        """Columns alternating black and white."""
+        pixels = bytes(value for _ in range(100) for x in range(100) for value in (x % 2 * 255,) * 3)
+        return {'eDP-1': GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(pixels), GdkPixbuf.Colorspace.RGB,
+                                                         False, 8, 100, 100, 300)}
+
+    def test_pixelate_averages_blocks_and_leaves_the_rest(self):
+        _, pixel = decode(render(Rect(0, 0, 100, 100), [self.laptop], self.stripes(),
+                                 [Pixelate(Rect(20, 20, 40, 40), 10)]))
+        self.assertEqual({pixel(x, y) for x in range(20, 60) for y in (20, 40, 59)}, {GRAY})
+        self.assertEqual([pixel(x, 30) for x in (18, 19, 60, 61)], [(0,) * 3, (255,) * 3, (0,) * 3, (255,) * 3])
+        self.assertEqual(pixel(41, 19), (255, 255, 255))
+
+    def test_pixelate_reaching_out_of_the_selection(self):
+        _, pixel = decode(render(Rect(30, 30, 40, 40), [self.laptop], self.stripes(),
+                                 [Pixelate(Rect(0, 0, 50, 200), 10)]))
+        self.assertEqual({pixel(x, y) for x in range(20) for y in (0, 39)}, {GRAY})
+        self.assertEqual(pixel(21, 5), (255, 255, 255))
+
+    def test_a_painted_pixelation_covers_all_it_touches_and_leaves_the_rest(self):
+        painted = Pixelate.painted(((20, 20), (80, 20), (80, 80)), 10, 10)
+        _, pixel = decode(render(Rect(0, 0, 100, 100), [self.laptop], self.stripes(), [painted]))
+        for x, y in ((16, 20), (50, 15), (50, 24), (80, 50), (84, 80)):
+            self.assertEqual(pixel(x, y), GRAY)
+        self.assertEqual([pixel(x, 60) for x in (30, 31)], [(0,) * 3, (255,) * 3])
+
+    def test_pixelate_never_uncovers_a_box(self):
+        box, blur = Box(Rect(20, 20, 40, 40), (1, 0, 0)), Pixelate(Rect(20, 20, 40, 40), 10)
+        for annotations in ([box, blur], [blur, box]):
+            _, pixel = decode(render(Rect(0, 0, 100, 100), [self.laptop], self.stripes(), annotations))
+            self.assertEqual(pixel(40, 40), (255, 0, 0))
+
+    def test_pixelate_on_pdf_base_scales_its_blocks(self):
+        base = cairo.ImageSurface(cairo.FORMAT_RGB24, 200, 100)
+        context = cairo.Context(base)
+        context.set_source_rgb(1, 1, 1)
+        context.rectangle(0, 0, 10, 100)
+        context.fill()
+        _, pixel = decode(render(Rect(100, 200, 100, 50), [], {}, [Pixelate(Rect(100, 200, 50, 50), 10)], base))
+        # Scale 2: the first block is 20 pixels wide and half white.
+        self.assertEqual([pixel(x, 50) for x in (0, 19, 20)], [GRAY, GRAY, (0, 0, 0)])
+
+    def test_pixelate_leaves_the_frozen_capture_intact(self):
+        pixbufs = self.stripes()
+        before = pixbufs['eDP-1'].get_pixels()
+        render(Rect(0, 0, 100, 100), [self.laptop], pixbufs, [Pixelate(Rect(0, 0, 100, 100), 10)])
+        self.assertEqual(pixbufs['eDP-1'].get_pixels(), before)
 
     def test_white_removal_is_optional_and_exact(self):
         output = Output('test', Rect(0, 0, 3, 2), 3, 2)

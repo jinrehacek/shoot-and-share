@@ -24,8 +24,8 @@ ext-image-copy-capture. The untested rows come from the support tables on
 | GNOME | Does not work: no layer shell and no capture protocol for `grim` |
 | X11, Windows, macOS | Does not work |
 
-Two extras depend on Niri: `tablet-share --window`, and limiting the
-[Okular search](#sharper-from-pdfs) to visible windows.
+Three extras depend on Niri: picking a window with C, `tablet-share --window`,
+and limiting the [Okular search](#sharper-from-pdfs) to visible windows.
 
 ## Install
 
@@ -58,9 +58,8 @@ binds {
 }
 ```
 
-The script re-executes itself with `LD_PRELOAD=libgtk4-layer-shell.so.0`,
-which gtk4-layer-shell needs under Python. Its child processes do not inherit
-that preload.
+The script loads `libgtk4-layer-shell.so.0` before GTK, as gtk4-layer-shell
+requires under Python.
 
 ## Controls
 
@@ -72,6 +71,7 @@ that preload.
 | Drag inside | Move; in a full-screen selection, start a new one |
 | Arrows / Shift+arrows | Move / resize by 1 px; hold Ctrl for 10 px |
 | Ctrl+A, screen button | Select the monitor under the pointer; again to go back to the previous selection, or none. When a run starts full screen, that is the last smaller region you captured |
+| C, then click | Select the window under the pointer (Niri only). Tiled windows need visible borders to be found |
 | Right-click | Clear the selection |
 | Enter, Space, double-click inside | Save, copy to clipboard, print `share` |
 | Ctrl+C | Copy to clipboard only, print `copy` |
@@ -93,14 +93,19 @@ A toolbar appears under the selection. Annotations land in the saved PNG.
 | Outline | S | Drag a hollow rectangle; the border sits outside what you dragged around |
 | Draw | D | Paint freehand |
 | Fill | F | Drag a solid rectangle; its edges round outward to whole pixels |
+| Pixelate | G | Paint over what to blur into blocks; press G again to drag a rectangle instead. It is black while you mark and turns into blocks when you let go |
 | Eyedropper | E | Click to take a color from the screen, then return to the drawing tool |
 
 Every key sits under the left hand, so the right one can stay on the mouse.
 
-Q and W make the outline, brush, or arrow thinner and thicker; `[` `]` and the
-scroll wheel do the same. Keys 1–4 choose black, white, red, or the picked color.
+Q and W make the outline, brush, or arrow thinner and thicker, and the pixels
+smaller and bigger; `[` `]` and the scroll wheel do the same. Keys 1–4 choose black, white, red, or the picked color.
 Arrows and outlines start red and boxes and brushes black, until you choose a
-color. Z or Ctrl+Z undoes.
+color. Z or Ctrl+Z undoes; Shift+Z, Ctrl+Shift+Z, or Ctrl+Y redoes.
+
+Pixelation sits under the other annotations. For passwords and the like use Fill:
+a solid box leaves nothing to reconstruct.
+
 To hide text on a colored background, take that background with E and fill over the text with F.
 
 ## Sharper from PDFs
@@ -302,7 +307,7 @@ ssh myserver 'systemctl --user list-timers tablet-share-maintenance.timer'
 ## Development
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_selection test_shoot_select test_render test_upscale
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_selection test_shoot_select test_render test_niri test_upscale
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s share -p 'test_*.py' -v
 ```
 

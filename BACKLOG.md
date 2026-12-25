@@ -1,11 +1,8 @@
 # Backlog
 
-- **Startup time.** About 0.4 s passes between the shortcut and the frozen
-  overlay: Python and GTK start first, then grim runs. Options: start grim
-  before importing GTK (output names from `niri msg --json outputs`), keep a
-  warm background process that only shows windows, or rewrite in a compiled
-  language.
-- Click a window to snap the selection to it.
+- **Startup time.** About 0.2 s passes between the shortcut and the overlay,
+  down from 0.4 s. Most of what is left is Python and GTK starting. A warm
+  background process that only shows windows would skip both.
 - **PDF upscale speed.** Matching takes about one second per page, up to three
   pages per visible Okular window; most of it is FFTs, sliding-window sums, and
   resizing across about 50 zoom levels. Ideas: derive the zoom from the page

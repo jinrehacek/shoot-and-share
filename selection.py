@@ -211,6 +211,25 @@ class Box:
 
 
 @dataclass(frozen=True)
+class Pixelate:
+    """A rectangle of the capture reduced to blocks of one color each.
+
+    It changes the capture itself, under every other annotation, so it can
+    never uncover something a box already hides.
+    """
+    rect: Rect
+    block: float  # Side of a block in logical pixels.
+    points: tuple = ()  # A brush stroke: only the blocks it touches change.
+    width: float = 0
+
+    @classmethod
+    def painted(cls, points, width, block):
+        xs, ys, reach = [x for x, _ in points], [y for _, y in points], width / 2
+        return cls(Rect.span(min(xs) - reach, min(ys) - reach, max(xs) + reach, max(ys) + reach),
+                   block, tuple(points), width)
+
+
+@dataclass(frozen=True)
 class Outline:
     """A hollow rectangle whose border sits outside rect, so it never covers what it frames."""
     rect: Rect
