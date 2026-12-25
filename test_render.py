@@ -128,6 +128,13 @@ class Render(unittest.TestCase):
         self.assertEqual({pixel(x, y) for x in range(20) for y in (0, 39)}, {GRAY})
         self.assertEqual(pixel(21, 5), (255, 255, 255))
 
+    def test_a_painted_pixelation_covers_all_it_touches_and_leaves_the_rest(self):
+        painted = Pixelate.painted(((20, 20), (80, 20), (80, 80)), 10, 10)
+        _, pixel = decode(render(Rect(0, 0, 100, 100), [self.laptop], self.stripes(), [painted]))
+        for x, y in ((16, 20), (50, 15), (50, 24), (80, 50), (84, 80)):
+            self.assertEqual(pixel(x, y), GRAY)
+        self.assertEqual([pixel(x, 60) for x in (30, 31)], [(0,) * 3, (255,) * 3])
+
     def test_pixelate_never_uncovers_a_box(self):
         box, blur = Box(Rect(20, 20, 40, 40), (1, 0, 0)), Pixelate(Rect(20, 20, 40, 40), 10)
         for annotations in ([box, blur], [blur, box]):

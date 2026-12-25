@@ -61,6 +61,31 @@ def block_pixels(block, scale):
     return max(2, round(block * scale))
 
 
+def touched_blocks(annotation, origin, scale, first, shape, block):
+    """Which blocks a painted pixelation changes, as a (rows, columns) mask; None means all.
+
+    origin is the image's corner in the annotation's coordinates and first the
+    pixel position of the first block. Every block the stroke touches counts.
+    """
+    if not annotation.points:
+        return None
+    rows, columns = shape
+    xs = first[0] + (np.arange(columns) + .5) * block
+    ys = (first[1] + (np.arange(rows) + .5) * block)[:, None]
+    points = [((x - origin[0]) * scale[0], (y - origin[1]) * scale[1]) for x, y in annotation.points]
+    reach = annotation.width / 2 * max(scale) + block * .71  # Half a block's diagonal.
+    mask = np.zeros(shape, bool)
+    for (x0, y0), (x1, y1) in zip(points, points[1:] or points):
+        # Only the blocks around this piece of the stroke.
+        left, right = np.searchsorted(xs, (min(x0, x1) - reach, max(x0, x1) + reach))
+        top, bottom = np.searchsorted(ys[:, 0], (min(y0, y1) - reach, max(y0, y1) + reach))
+        near_x, near_y = xs[left:right] - x0, ys[top:bottom] - y0
+        dx, dy = x1 - x0, y1 - y0
+        along = np.clip((near_x * dx + near_y * dy) / ((dx * dx + dy * dy) or 1), 0, 1)
+        mask[top:bottom, left:right] |= (near_x - along * dx) ** 2 + (near_y - along * dy) ** 2 <= reach ** 2
+    return mask
+
+
 def pixelate(surface, annotation, origin, scale):
     """Replace the annotation's part of a cairo surface with blocks."""
     local = Rect(annotation.rect.x - origin[0], annotation.rect.y - origin[1], annotation.rect.w, annotation.rect.h)
@@ -72,10 +97,15 @@ def pixelate(surface, annotation, origin, scale):
     if blocks is None:
         return
     blocks, (first_x, first_y) = blocks
+    mask = touched_blocks(annotation, origin, scale, (first_x, first_y), blocks.shape[:2], block)
     x, y, w, h = area
     x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + w, pixels.shape[1]), min(y + h, pixels.shape[0])
     index = (np.arange(y0, y1) - first_y)[:, None] // block, (np.arange(x0, x1) - first_x)[None, :] // block
-    pixels[y0:y1, x0:x1] = blocks[index]
+    if mask is None:
+        pixels[y0:y1, x0:x1] = blocks[index]
+    else:
+        changed = mask[index]
+        pixels[y0:y1, x0:x1][changed] = blocks[index][changed]
     surface.mark_dirty()
 
 

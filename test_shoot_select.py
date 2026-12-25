@@ -158,12 +158,23 @@ class UndoRedo(Input):
 
 
 class Pixelating(Input):
-    def test_g_pixelates_the_dragged_rectangle(self):
+    def test_g_drags_a_box_and_g_again_paints(self):
         self.start(REGION)
         self.press(Gdk.KEY_g)
         self.drag(550, 350, 60, 40)
         self.assertEqual(self.session.annotations, [Pixelate(Rect(550, 350, 60, 40), 14)])
         self.assertEqual(self.session.selection, REGION)
+        self.session.undo()
+        self.press(Gdk.KEY_g)
+        self.drag(550, 350, 60, 0)
+        self.assertEqual(self.session.annotations,
+                         [Pixelate(Rect(532.5, 332.5, 95, 35), 14, ((550, 350), (610, 350)), 35)])
+
+    def test_returning_to_pixelate_starts_with_the_box(self):
+        self.start(REGION)
+        for key in (Gdk.KEY_g, Gdk.KEY_g, Gdk.KEY_f, Gdk.KEY_g):
+            self.press(key)
+        self.assertFalse(self.session.pixelate_brush)
 
     def test_blocks_stay_big_enough_to_hide_text(self):
         self.start(REGION)

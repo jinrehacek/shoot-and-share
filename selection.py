@@ -219,6 +219,14 @@ class Pixelate:
     """
     rect: Rect
     block: float  # Side of a block in logical pixels.
+    points: tuple = ()  # A brush stroke: only the blocks it touches change.
+    width: float = 0
+
+    @classmethod
+    def painted(cls, points, width, block):
+        xs, ys, reach = [x for x, _ in points], [y for _, y in points], width / 2
+        return cls(Rect.span(min(xs) - reach, min(ys) - reach, max(xs) + reach, max(ys) + reach),
+                   block, tuple(points), width)
 
 
 @dataclass(frozen=True)

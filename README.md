@@ -92,7 +92,7 @@ A toolbar appears under the selection. Annotations land in the saved PNG.
 | Outline | S | Drag a hollow rectangle; the border sits outside what you dragged around |
 | Draw | D | Paint freehand |
 | Fill | F | Drag a solid rectangle; its edges round outward to whole pixels |
-| Pixelate | G | Drag a rectangle to turn into blocks. It is black while you drag and turns into blocks when you let go |
+| Pixelate | G | Drag a rectangle to turn into blocks; press G again to paint with a brush instead. It is black while you mark and turns into blocks when you let go |
 | Eyedropper | E | Click to take a color from the screen, then return to the drawing tool |
 
 Every key sits under the left hand, so the right one can stay on the mouse.
