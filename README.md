@@ -68,10 +68,10 @@ that preload.
 |-------|--------|
 | Drag outside the selection | Start a new selection |
 | Drag an edge or corner | Resize; dragging past the opposite edge flips it |
-| Ctrl while dragging | Resize around the center (new selections and boxes too). Pressing or releasing it mid-drag never makes the rectangle jump |
-| Drag inside | Move |
+| Ctrl while dragging | Resize around the center (new selections and boxes too). Press or release it mid-drag and the rectangle carries on from where it is |
+| Drag inside | Move; in a full-screen selection, start a new one |
 | Arrows / Shift+arrows | Move / resize by 1 px; hold Ctrl for 10 px |
-| Ctrl+A, screen button | Select the monitor under the pointer; again to go back to the previous selection. When a run starts full screen, the button clears it and Ctrl+A keeps it |
+| Ctrl+A, screen button | Select the monitor under the pointer; again to go back to the previous selection, or none. When a run starts full screen, that is the last smaller region you captured |
 | Right-click | Clear the selection |
 | Enter, Space, double-click inside | Save, copy to clipboard, print `share` |
 | Ctrl+C | Copy to clipboard only, print `copy` |
@@ -302,7 +302,7 @@ ssh myserver 'systemctl --user list-timers tablet-share-maintenance.timer'
 ## Development
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_selection test_render test_upscale
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_selection test_shoot_select test_render test_upscale
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s share -p 'test_*.py' -v
 ```
 

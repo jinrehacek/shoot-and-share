@@ -106,6 +106,7 @@ SEARCH_DELAY = 250  # Milliseconds without selection changes before looking for 
 SEARCH_WAIT = 35  # Seconds Enter waits for a running PDF search before saving at 1×.
 UPSCALE = Path(__file__).resolve().with_name('upscale.py')
 BRUSH_SIZES = (2, 400)
+MIN_NEW_FROM_SCREEN = 10  # Like MIN_NEW_SIZE, for a drag that would replace a full screen.
 
 CURSORS = {
     None: 'crosshair', 'move': 'move',
@@ -192,14 +193,15 @@ def texture_for(pixbuf):
 
 
 class Session:
-    def __init__(self, outputs, pixbufs, initial):
+    def __init__(self, outputs, pixbufs, initial, region=None):
         self.outputs, self.pixbufs = outputs, pixbufs
         self.bounds = outputs[0].rect
         for output in outputs[1:]:
             self.bounds = self.bounds.union(output.rect)
         self.selection = initial
-        # What Ctrl+A or the screen button returns to, as (selection,), or None before either was used.
-        self.before_screen = None
+        # What Ctrl+A or the screen button returns to from a full screen. A run
+        # that starts full screen returns to the last smaller region.
+        self.before_screen = None if self.fills_screen(region) else region
         self.held_key = None  # Keycode of the last key pressed, until it is released.
         # zone, selection when the drag began, start point, latest offsets, resize.
         self.dragging = None
@@ -295,13 +297,22 @@ class Session:
         elif item[0] == 'undo':
             self.undo()
         elif item[0] == 'screen':
-            self.toggle_screen(clear=True)
+            self.toggle_screen()
         elif item[0] == 'upscale':
             self.upscale = UPSCALE_STEPS[self.upscale]
             self.redraw()
         elif item[0] == 'remove-white':
             self.remove_white = not self.remove_white
             self.redraw()
+
+    def fills_screen(self, selection):
+        return any(selection == output.rect for output in self.outputs)
+
+    def zone_at(self, x, y):
+        """The part of the selection a drag would grab. A full screen has nowhere
+        to move, so a drag inside it starts a new selection."""
+        zone = hit_test(self.selection, x, y)
+        return None if zone == 'move' and self.fills_screen(self.selection) else zone
 
     def begin_drag(self, x, y):
         item = self.toolbar_item_at(x, y)
@@ -314,7 +325,7 @@ class Session:
         elif self.drawing():
             zone = self.tool
         else:
-            zone = hit_test(self.selection, x, y) or 'new'
+            zone = self.zone_at(x, y) or 'new'
         if zone in ('new', 'box', 'outline'):
             resize = Resize('se', Rect(x, y, 0, 0), self.bounds)
         elif zone in ('ignore', 'brush', 'arrow', 'move'):
@@ -354,7 +365,9 @@ class Session:
         zone, start = self.dragging['zone'], self.dragging['start']
         self.dragging = None
         selection = self.selection
-        if zone == 'new' and (selection is None or min(selection.w, selection.h) < MIN_NEW_SIZE):
+        if zone == 'new' and (selection is None or min(selection.w, selection.h) < MIN_NEW_SIZE
+                              # A shaky click must not throw away a full screen.
+                              or self.fills_screen(start) and max(selection.w, selection.h) < MIN_NEW_FROM_SCREEN):
             self.selection = start
         elif zone in ('box', 'outline') and self.current and self.current.rect.w and self.current.rect.h:
             self.annotations.append(self.current)
@@ -436,17 +449,22 @@ class Session:
         self.selection = selection
         self.redraw()
 
-    def toggle_screen(self, clear):
+    def toggle_screen(self):
         """Select the screen under the pointer; when it already is, go back to the
-        selection before it. A run can also start full screen, with nothing to go
-        back to: clear then drops the selection, otherwise it stays."""
+        selection before it, or to none."""
         screen = self.pointer_output.rect
-        if self.selection != screen:
-            self.before_screen = (self.selection,)
+        if self.selection == screen:
+            self.set_selection(self.before_screen)
+        else:
+            self.before_screen = self.selection
             self.set_selection(screen)
-        elif self.before_screen or clear:
-            self.set_selection(self.before_screen[0] if self.before_screen else None)
-            self.before_screen = None
+
+    def last_region(self):
+        """The latest selection smaller than a screen, for Ctrl+A in the next run."""
+        for selection in (self.selection, self.before_screen):
+            if selection and not self.fills_screen(selection):
+                return selection
+        return None
 
     def size_label(self):
         width, height, _ = crop_plan(self.selection, self.outputs)
@@ -528,7 +546,7 @@ class Canvas(Gtk.Widget):
         elif session.dragging:
             return
         else:
-            cursor = CURSORS[hit_test(session.selection, *point)]
+            cursor = CURSORS[session.zone_at(*point)]
         self.set_cursor_from_name(cursor)
         if session.selection:
             session.redraw()  # Toolbar hover, size outline, and color preview follow the pointer.
@@ -577,7 +595,7 @@ class Canvas(Gtk.Widget):
             session.finish('copy')
         elif control and keyval in (Gdk.KEY_a, Gdk.KEY_A):
             if not repeated and not session.dragging:  # The next mouse movement would undo it.
-                session.toggle_screen(clear=False)
+                session.toggle_screen()
         elif control and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
             session.undo()
         elif keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
@@ -847,23 +865,24 @@ def parse_rect(text):
 
 LAST_SELECTION = (Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))
                   / 'shoot-select' / 'last-selection.json')
+LAST_REGION = LAST_SELECTION.with_name('last-region.json')  # The last one smaller than a screen.
 
 
-def load_last_selection():
+def load_selection(path):
     try:
-        x, y, w, h = json.loads(LAST_SELECTION.read_text())
+        x, y, w, h = json.loads(path.read_text())
         return Rect(float(x), float(y), float(w), float(h))
     except (OSError, ValueError, TypeError):
         return None
 
 
-def remember_selection(selection):
+def remember_selection(selection, path):
     """Keep the selection for the next run; losing it is never worth failing a capture."""
     try:
-        LAST_SELECTION.parent.mkdir(parents=True, exist_ok=True)
-        temporary = LAST_SELECTION.with_suffix('.tmp')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix('.tmp')
         temporary.write_text(json.dumps([selection.x, selection.y, selection.w, selection.h]))
-        temporary.replace(LAST_SELECTION)
+        temporary.replace(path)
     except OSError as error:
         print(f'shoot-select: cannot remember the selection: {error}', file=sys.stderr)
 
@@ -905,7 +924,8 @@ def main():
                               Rect(geometry.x, geometry.y, geometry.width, geometry.height),
                               pixbuf.get_width(), pixbuf.get_height()))
     session = Session(outputs, {output.name: pixbuf for output, pixbuf in zip(outputs, pixbufs)},
-                      restore(args.initial or load_last_selection(), outputs))
+                      restore(args.initial or load_selection(LAST_SELECTION), outputs),
+                      restore(load_selection(LAST_REGION), outputs))
     for monitor, output, pixbuf in zip(monitors, outputs, pixbufs):
         open_window(session, monitor, output, texture_for(pixbuf))
     session.loop.run()
@@ -924,7 +944,9 @@ def main():
     if session.action == 'share' and args.output:
         save(image, args.output)
     copy_to_clipboard(image)
-    remember_selection(session.selection)
+    remember_selection(session.selection, LAST_SELECTION)
+    if region := session.last_region():
+        remember_selection(region, LAST_REGION)
     print(session.action, flush=True)
     return 0
 
